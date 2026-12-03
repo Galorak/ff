@@ -96,40 +96,113 @@ function render() {
   document.body.classList.toggle('in-study', view.name === 'study');
   if (view.name === 'home') renderHome();
   else if (view.name === 'deck') renderDeck();
+  else if (view.name === 'setup') renderSetup();
   else if (view.name === 'study') renderStudy();
 }
 
 /* ---------- home ---------- */
+const filledDecks = () => db.decks.filter(d => cardsOf(d.id).length);
+
 function renderHome() {
+  const filled = filledDecks();
   app.innerHTML = `
     <div class="home-head">
       <h1>O que vamos estudar?</h1>
-      <p class="sub">Toque numa coleção para começar. Estude o quanto quiser e saia quando cansar.</p>
+      <p class="sub">Escolha uma coleção, ou misture várias.</p>
     </div>
+    ${filled.length > 1 ? `
+      <div class="mix-row">
+        <button class="mix" id="mix-all"><span>🔀</span><div><b>Misturar tudo</b><small>Todas as coleções juntas</small></div></button>
+        <button class="mix" id="mix-pick"><span>☑️</span><div><b>Misturar</b><small>Escolha as coleções</small></div></button>
+      </div>` : ''}
     <div class="decks">
       ${db.decks.map(d => {
         const n = cardsOf(d.id).length;
         return `<div class="deck" style="--deck:${esc(d.color)}">
-          <button class="deck-main" data-study="${d.id}" aria-label="Estudar ${esc(d.name)}">
+          <div class="deck-main">
             <div class="emoji">${esc(d.emoji || '📚')}</div>
-            <div><div class="name">${esc(d.name)}</div><div class="meta">${plural(n, 'card', 'cards')}</div></div>
-            <span class="play">${n ? '▶' : '+'}</span>
-          </button>
-          <button class="deck-manage" data-deck="${d.id}">✎ Gerenciar cards</button>
+            <div class="grow"><div class="name">${esc(d.name)}</div><div class="meta">${plural(n, 'card', 'cards')}</div></div>
+          </div>
+          <div class="deck-actions">
+            <button class="btn deck-start" data-study="${d.id}">${n ? 'Iniciar' : '+ Criar cards'}</button>
+            <button class="deck-manage" data-deck="${d.id}">✎ Gerenciar cards</button>
+          </div>
         </div>`;
       }).join('')}
       <button class="deck add" id="new-deck"><span class="plus">+</span>Nova coleção</button>
     </div>
-    ${db.decks.filter(d => cardsOf(d.id).length).length > 1 ? `
-      <button class="mix" id="mix"><span>🔀</span><div><b>Misturar tudo</b><small>Cards de todas as coleções juntos</small></div></button>` : ''}
   `;
   app.querySelectorAll('[data-study]').forEach(b => b.onclick = () => {
     const id = b.dataset.study;
-    if (cardsOf(id).length) startSession([id]); else go('deck', { deckId: id, focusAdd: true });
+    if (cardsOf(id).length) go('setup', { deckIds: [id], back: view }); else go('deck', { deckId: id, focusAdd: true });
   });
   app.querySelectorAll('[data-deck]').forEach(b => b.onclick = () => go('deck', { deckId: b.dataset.deck }));
   $('#new-deck').onclick = () => editDeck();
-  const mx = $('#mix'); if (mx) mx.onclick = () => startSession(db.decks.map(d => d.id));
+  const ma = $('#mix-all'); if (ma) ma.onclick = () => go('setup', { deckIds: filled.map(d => d.id), back: view });
+  const mp = $('#mix-pick'); if (mp) mp.onclick = pickDecks;
+}
+
+/* escolher 2+ coleções para misturar */
+function pickDecks() {
+  const filled = filledDecks();
+  const sel = new Set();
+  openModal(`
+    <h3>Misturar coleções</h3>
+    <p class="sub">Selecione 2 ou mais coleções.</p>
+    <div class="pick-list">
+      ${filled.map(d => `<label class="pick" style="--deck:${esc(d.color)}">
+        <input type="checkbox" value="${d.id}">
+        <span class="emoji">${esc(d.emoji || '📚')}</span>
+        <span class="grow"><b>${esc(d.name)}</b><small>${plural(cardsOf(d.id).length, 'card', 'cards')}</small></span>
+        <span class="tick">✓</span>
+      </label>`).join('')}
+    </div>
+    <div class="row end"><button class="btn ghost" data-x>Cancelar</button><button class="btn" data-ok disabled>Continuar</button></div>`, m => {
+      const ok = m.querySelector('[data-ok]');
+      m.querySelector('[data-x]').onclick = closeModal;
+      m.querySelectorAll('input[type=checkbox]').forEach(cb => cb.onchange = () => {
+        cb.checked ? sel.add(cb.value) : sel.delete(cb.value);
+        ok.disabled = sel.size < 2;
+        ok.textContent = sel.size < 2 ? 'Continuar' : `Continuar (${sel.size})`;
+      });
+      ok.onclick = () => { closeModal(); go('setup', { deckIds: [...sel], back: view }); };
+    });
+}
+
+/* tela de configuração antes de estudar */
+function renderSetup() {
+  const decks = view.deckIds.map(deckById).filter(Boolean);
+  if (!decks.length) return go('home');
+  const st = db.settings;
+  const total = decks.reduce((n, d) => n + cardsOf(d.id).length, 0);
+  const choice = (key, v, icon, title, desc) => `
+    <button class="choice ${st[key] === v ? 'on' : ''}" data-k="${key}" data-v="${v}" aria-pressed="${st[key] === v}">
+      <span class="c-icon">${icon}</span><b>${title}</b><small>${desc}</small>
+    </button>`;
+  app.innerHTML = `
+    <button class="back-link" id="setup-back">← Voltar</button>
+    <div class="setup">
+      <div class="setup-decks">${decks.map(d => `<span class="chip" style="--deck:${esc(d.color)}">${esc(d.emoji || '📚')} ${esc(d.name)}</span>`).join('')}</div>
+      <p class="sub">${plural(total, 'card', 'cards')}</p>
+
+      <h2>O que aparece na pergunta?</h2>
+      <div class="choices three">
+        ${choice('dir', 'front', '⬆️', 'Frente', 'Você responde o verso')}
+        ${choice('dir', 'back', '⬇️', 'Verso', 'Você responde a frente')}
+        ${choice('dir', 'mix', '🔀', 'Misto', 'Alterna entre os dois')}
+      </div>
+
+      <h2>Como você vai responder?</h2>
+      <div class="choices two">
+        ${choice('mode', 'flip', '🃏', 'Virando a carta', 'Você diz se acertou ou errou')}
+        ${choice('mode', 'type', '⌨️', 'Digitando', 'O app confere sua resposta')}
+      </div>
+
+      <button class="btn wide big" id="go">Começar</button>
+    </div>`;
+  $('#setup-back').onclick = () => { const b = view.back || { name: 'home' }; go(b.name, b); };
+  app.querySelectorAll('.choice').forEach(b => b.onclick = () => { db.settings[b.dataset.k] = b.dataset.v; save(); renderSetup(); });
+  $('#go').onclick = () => startSession(view.deckIds);
 }
 
 /* ---------- gerenciar coleção ---------- */
@@ -171,7 +244,7 @@ function renderDeck() {
     </div>
   `;
   $('#edit-deck').onclick = () => editDeck(d);
-  $('#start').onclick = () => startSession([d.id]);
+  $('#start').onclick = () => go('setup', { deckIds: [d.id], back: view });
   $('#bulk').onclick = () => bulkAdd(d);
 
   const af = $('#af'), ab = $('#ab');
@@ -332,7 +405,9 @@ function startSession(deckIds) {
   const ids = db.cards.filter(c => deckIds.includes(c.deckId)).map(c => c.id);
   if (!ids.length) return toast('Sem cards para estudar.');
   S = {
-    deckIds, from: view, step: 0, right: 0, wrong: 0, combo: 0, best: 0,
+    deckIds, from: view.name === 'setup' ? (view.back || { name: 'home' }) : view, step: 0,
+    mode: db.settings.mode, dir: db.settings.dir,   // fixos durante toda a sessão
+    right: 0, wrong: 0, combo: 0, best: 0,
     recent: [], retry: [],         // retry: cards errados que voltam alguns cards depois
     cur: null, state: 'ask', typed: '', last: null
   };
@@ -359,7 +434,7 @@ function nextCard() {
     for (let i = 0; i < list.length; i++) { r -= w[i]; if (r <= 0) { card = list[i]; break; } }
   }
   S.recent.push(card.id); if (S.recent.length > 20) S.recent.shift();
-  const dir = db.settings.dir === 'mix' ? (Math.random() < .5 ? 'front' : 'back') : db.settings.dir;
+  const dir = S.dir === 'mix' ? (Math.random() < .5 ? 'front' : 'back') : S.dir;
   S.cur = { id: card.id, dir };
   S.state = 'ask'; S.typed = ''; S.last = null;
 }
@@ -401,25 +476,17 @@ function renderStudy() {
   const [ask, ans] = qa(card, S.cur.dir);
   const mono = deck.mono ? 'mono' : '';
   const isLong = t => t.length > 80 || t.includes('\n');
-  S.mode = db.settings.mode;
-  const st = db.settings;
-  const seg = (key, opts) => `<div class="seg" data-seg="${key}">${opts.map(([v, l]) => `<button data-v="${v}" class="${st[key] === v ? 'on' : ''}">${l}</button>`).join('')}</div>`;
   app.innerHTML = `
     <div class="study" style="--deck:${esc(deck.color || 'var(--blue)')}">
       <div class="study-top">
         <button class="close-x" id="quit" title="Sair (Esc)" aria-label="Sair">✕</button>
-        <div class="study-title">${S.deckIds.length > 1 ? '🔀 Tudo misturado' : `${esc(deck.emoji || '')} ${esc(deck.name || '')}`}</div>
+        <div class="study-title">${S.deckIds.length > 1 ? `🔀 ${S.deckIds.length === filledDecks().length ? 'Tudo misturado' : S.deckIds.length + ' coleções'}` : `${esc(deck.emoji || '')} ${esc(deck.name || '')}`}</div>
         <div class="score">
           <span class="s-ok" title="Acertos">✓ ${S.right}</span>
           <span class="s-bad" title="Erros">✗ ${S.wrong}</span>
           ${S.combo >= 3 ? `<span class="s-fire" title="Sequência">🔥 ${S.combo}</span>` : ''}
         </div>
-        <button class="icon-btn small" id="opts" title="Opções" aria-label="Opções" aria-expanded="${!!S.showOpts}">⚙</button>
       </div>
-      ${S.showOpts ? `<div class="opts-pop pop">
-        <div class="opt"><label>Modo</label>${seg('mode', [['flip', 'Virar carta'], ['type', 'Digitar']])}</div>
-        <div class="opt"><label>Perguntar pela</label>${seg('dir', [['front', 'Frente'], ['back', 'Verso'], ['mix', 'Misto']])}</div>
-      </div>` : ''}
       ${S.deckIds.length > 1 ? `<div class="from-deck">${esc(deck.emoji || '')} ${esc(deck.name || '')}</div>` : ''}
       <div class="flash ${S.mode === 'flip' && S.state !== 'ask' ? 'flipped' : ''} ${S.mode === 'flip' && S.state === 'ask' ? 'tappable' : ''}" id="flash">
         <div class="flash-inner">
@@ -440,16 +507,10 @@ function renderStudy() {
   inner.style.minHeight = Math.min(Math.max(base, h), 520) + 'px';
 
   $('#quit').onclick = endSession;
-  $('#opts').onclick = () => { S.showOpts = !S.showOpts; renderStudy(); };
-  app.querySelectorAll('[data-seg]').forEach(sg => sg.querySelectorAll('button').forEach(b => b.onclick = () => {
-    db.settings[sg.dataset.seg] = b.dataset.v; save();
-    if (S.state === 'ask' || S.state === 'shown') { S.state = 'ask'; S.typed = ''; if (sg.dataset.seg === 'dir') { const d = b.dataset.v; S.cur.dir = d === 'mix' ? (Math.random() < .5 ? 'front' : 'back') : d; } }
-    renderStudy();
-  }));
   if (S.mode === 'flip' && S.state === 'ask') $('#flash').onclick = flip;
   const inp = $('#inp');
   if (inp && S.state === 'ask') {
-    if (!S.showOpts) inp.focus();
+    inp.focus();
     inp.oninput = () => { S.typed = inp.value; $('#verify').disabled = !inp.value.trim(); };
     inp.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (inp.value.trim()) verify(); } };
   }
