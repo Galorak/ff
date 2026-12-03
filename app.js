@@ -57,20 +57,51 @@ function relTime(ms) {
 /* ---------- voz ---------- */
 const LANGS = [['pt-BR', 'Português'], ['en-US', 'Inglês'], ['es-ES', 'Espanhol'], ['fr-FR', 'Francês'], ['de-DE', 'Alemão'], ['it-IT', 'Italiano'], ['ja-JP', 'Japonês'], ['zh-CN', 'Chinês'], ['ko-KR', 'Coreano'], ['ru-RU', 'Russo']];
 const canSpeak = 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window;
+/* nota de qualidade: vozes neurais/online (Edge "Natural", Google, Apple Premium) soam bem mais humanas */
+function voiceScore(v, lang) {
+  const n = v.name;
+  let s = 0;
+  if (/natural|neural/i.test(n)) s += 100;
+  else if (/online/i.test(n)) s += 80;
+  if (/premium|enhanced|aprimorad|melhorad/i.test(n)) s += 70;
+  if (/google/i.test(n)) s += 60;
+  if (!v.localService) s += 10;
+  if (/espeak|compact|eloquence|novelty|bad news|bells|bubbles|cellos|whisper|zarvox|trinoids|albert|jester|organ|superstar|wobble|boing|bahh|deranged|hysterical|good news/i.test(n)) s -= 200;
+  if (v.lang.replace('_', '-') === lang) s += 5;
+  return s;
+}
+let voiceCache = [];
+function loadVoices() { voiceCache = canSpeak ? speechSynthesis.getVoices() : []; }
+function voicesFor(lang) {
+  const base = lang.slice(0, 2);
+  return voiceCache.filter(v => v.lang.replace('_', '-').slice(0, 2) === base)
+    .sort((a, b) => voiceScore(b, lang) - voiceScore(a, lang));
+}
+const isNatural = v => voiceScore(v, v.lang) >= 60;
+function voiceFor(lang) {
+  const list = voicesFor(lang);
+  const chosen = db.settings.voices?.[lang];
+  return list.find(v => v.voiceURI === chosen) || list[0] || null;
+}
 function speak(text, lang) {
   if (!canSpeak) return;
-  const t = String(text).replace(/\p{Extended_Pictographic}/gu, '').replace(/\s*\|\s*/g, ' , ').trim();
+  const t = String(text).replace(/\p{Extended_Pictographic}/gu, '').replace(/\s*\|\s*/g, ', ').trim();
   speechSynthesis.cancel();
   if (!t) return;
+  if (!voiceCache.length) loadVoices();
   const u = new SpeechSynthesisUtterance(t);
   u.lang = lang || 'pt-BR';
-  const vs = speechSynthesis.getVoices();
-  const v = vs.find(x => x.lang === u.lang) || vs.find(x => x.lang.slice(0, 2) === u.lang.slice(0, 2));
-  if (v) u.voice = v;
-  u.rate = 0.95;
+  const v = voiceFor(u.lang);
+  if (v) { u.voice = v; u.lang = v.lang; }
+  // vozes neurais já têm ritmo natural; as locais ficam um pouco menos "robóticas" levemente mais lentas
+  u.rate = v && isNatural(v) ? 1 : 0.92;
+  u.pitch = 1;
   speechSynthesis.speak(u);
 }
-if (canSpeak) speechSynthesis.getVoices();
+if (canSpeak) {
+  loadVoices();
+  speechSynthesis.addEventListener?.('voiceschanged', () => { loadVoices(); if (view.name === 'setup') renderSetup(); });
+}
 function save() {
   try { localStorage.setItem(KEY, JSON.stringify(db)); }
   catch (e) { toast('Não foi possível salvar (armazenamento cheio ou bloqueado).'); }
@@ -260,7 +291,8 @@ ${canSpeak ? `
       <div class="choices two">
         ${choice('voice', 'off', '🔇', 'Desligado', 'Sem som')}
         ${choice('voice', 'on', '🔊', 'Ligado', 'Lê a pergunta e a resposta')}
-      </div>` : ''}
+      </div>
+      ${st.voice === 'on' ? voicePickerHtml(decks) : ''}` : ''}
 
       <button class="btn wide big" id="go">Começar</button>
     </div>`;
@@ -269,7 +301,34 @@ ${canSpeak ? `
     db.settings[b.dataset.k] = b.dataset.v; save(); renderSetup();
     if (b.dataset.k === 'voice' && b.dataset.v === 'on') speak('Voz ligada', 'pt-BR');
   });
+  app.querySelectorAll('[data-voice-lang]').forEach(sel => sel.onchange = () => {
+    db.settings.voices = Object.assign({}, db.settings.voices, { [sel.dataset.voiceLang]: sel.value }); save();
+    speak(SAMPLES[sel.dataset.voiceLang.slice(0, 2)] || 'Olá!', sel.dataset.voiceLang);
+  });
+  app.querySelectorAll('[data-try]').forEach(b => b.onclick = () => speak(SAMPLES[b.dataset.try.slice(0, 2)] || 'Olá!', b.dataset.try));
   $('#go').onclick = () => startSession(view.deckIds);
+}
+
+const SAMPLES = { pt: 'Olá! Esta é a voz que vai ler os seus cards.', en: 'Hello! This is the voice that will read your cards.', es: '¡Hola! Esta es la voz que leerá tus tarjetas.', fr: 'Bonjour ! Voici la voix qui lira vos cartes.', de: 'Hallo! Das ist die Stimme, die deine Karten vorliest.', it: 'Ciao! Questa è la voce che leggerà le tue carte.', ja: 'こんにちは！このこえでカードをよみます。', zh: '你好！这个声音会朗读你的卡片。', ko: '안녕하세요! 이 목소리가 카드를 읽어 줄 거예요.', ru: 'Привет! Этот голос будет читать ваши карточки.' };
+
+/* escolha da voz para cada idioma usado pelas coleções selecionadas */
+function voicePickerHtml(decks) {
+  const langs = [...new Set(decks.flatMap(d => [d.langFront, d.langBack]))];
+  const rows = langs.map(lang => {
+    const list = voicesFor(lang), cur = voiceFor(lang);
+    const label = (LANGS.find(l => l[0] === lang) || [lang, lang])[1];
+    if (!list.length) return `<div class="voice-row"><b>${esc(label)}</b><span class="voice-none">Nenhuma voz neste idioma no seu navegador</span></div>`;
+    return `<div class="voice-row"><b>${esc(label)}</b>
+      <select data-voice-lang="${esc(lang)}" aria-label="Voz em ${esc(label)}">
+        ${list.map(v => `<option value="${esc(v.voiceURI)}" ${cur && cur.voiceURI === v.voiceURI ? 'selected' : ''}>${isNatural(v) ? '★ ' : ''}${esc(v.name)}</option>`).join('')}
+      </select>
+      <button class="btn ghost small" data-try="${esc(lang)}" aria-label="Testar voz">▶ Testar</button></div>`;
+  }).join('');
+  const anyNatural = langs.some(l => voicesFor(l).some(isNatural));
+  return `<div class="voice-box">${rows}
+    ${anyNatural ? '<p class="voice-tip">★ = voz natural (soa mais humana).</p>'
+      : '<p class="voice-tip">Seu navegador só tem vozes básicas. Para vozes bem mais naturais, abra o site no <b>Microsoft Edge</b> (vozes "Natural") ou no <b>Google Chrome</b>; no iPhone, baixe uma voz "Aprimorada" em Ajustes › Acessibilidade › Conteúdo Falado › Vozes.</p>'}
+  </div>`;
 }
 
 /* ---------- gerenciar coleção ---------- */

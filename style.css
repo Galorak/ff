@@ -176,6 +176,12 @@ h2{font-size:20px;font-weight:800;margin:28px 0 12px}
 .s-later b{color:var(--green)}
 .srs-note{color:var(--muted);font-size:14px;font-weight:600;margin:0 0 4px}
 .card-row .when{display:block;font-size:11px;font-weight:800;color:var(--faint);margin-top:4px;text-transform:uppercase;letter-spacing:.04em;font-family:Nunito,system-ui,sans-serif}
+.voice-box{margin-top:12px;padding:14px;border:2px solid var(--border);border-radius:14px;background:var(--surface)}
+.voice-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin-bottom:10px}
+.voice-row b{min-width:80px;font-weight:900}
+.voice-row select{flex:1;min-width:180px;padding:9px 10px;border:2px solid var(--border);border-radius:12px;background:var(--surface-2);font-weight:700}
+.voice-none{color:var(--muted);font-size:14px;font-weight:600}
+.voice-tip{margin:4px 0 0;color:var(--muted);font-size:13px;font-weight:600}
 .lang-row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 
 .flash{perspective:1200px;margin-bottom:18px;transition:transform .2s}
