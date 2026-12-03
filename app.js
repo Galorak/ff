@@ -24,7 +24,7 @@ function load() {
 }
 function normalizeDb(d) {
   d.settings = Object.assign({ mode: 'flip', dir: 'front', voice: 'off', theme: '' }, d.settings || {});
-  d.deleted = d.deleted && typeof d.deleted === 'object' ? d.deleted : {};
+  d.deleted = d.deleted && typeof d.deleted === 'object' && !Array.isArray(d.deleted) ? d.deleted : {};
   d.decks.forEach(k => {
     k.langFront = k.langFront || 'pt-BR'; k.langBack = k.langBack || 'pt-BR';
     if (k.updated == null) k.updated = k.created || 0;
@@ -58,8 +58,9 @@ function trackChanges() {
 }
 /* junta duas versões: em cada item vence a alteração mais recente; exclusões valem se forem mais novas */
 function mergeData(local, remote) {
-  const deleted = { ...(remote.deleted || {}) };
-  for (const [id, t] of Object.entries(local.deleted || {})) if (!(deleted[id] >= t)) deleted[id] = t;
+  const obj = x => x && typeof x === 'object' && !Array.isArray(x) ? x : {};
+  const deleted = { ...obj(remote.deleted) };
+  for (const [id, t] of Object.entries(obj(local.deleted))) if (!(deleted[id] >= t)) deleted[id] = t;
   const join = (mine, theirs) => {
     const m = new Map();
     for (const it of [...(theirs || []), ...(mine || [])]) {

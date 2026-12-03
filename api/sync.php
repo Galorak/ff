@@ -15,7 +15,10 @@ function current_row(PDO $pdo, int $uid): ?array {
     return $r ?: null;
 }
 function payload(?array $r): array {
-    return ['version' => $r ? (int) $r['version'] : 0, 'data' => $r ? json_decode($r['data'], true) : null];
+    if (!$r) return ['version' => 0, 'data' => null];
+    $d = json_decode($r['data'], true);
+    if (empty($d['deleted'])) $d['deleted'] = new stdClass(); // manter como objeto JSON
+    return ['version' => (int) $r['version'], 'data' => $d];
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'GET') {
