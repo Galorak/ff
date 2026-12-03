@@ -172,10 +172,8 @@ h2{font-size:20px;font-weight:800;margin:28px 0 12px}
 .face .content{font-size:clamp(24px,6vw,38px);font-weight:800;white-space:pre-wrap;word-break:break-word;max-height:100%;overflow:auto}
 .face .content.long{font-size:18px;font-weight:600;text-align:left}
 .face .hint-tap{position:absolute;bottom:14px;font-size:12px;color:var(--faint);font-weight:700}
-.flash.lean-ok .face.back{border-color:var(--green);background:var(--green-bg)}
-.flash.lean-bad .face.back{border-color:var(--red);background:var(--red-bg)}
-.flash.flash-ok .face.back{border-color:var(--green);background:var(--green-bg)}
-.flash.flash-bad .face.back{border-color:var(--red);background:var(--red-bg)}
+.flash.lean-ok .face,.flash.flash-ok .face{border-color:var(--green);background:var(--green-bg)}
+.flash.lean-bad .face,.flash.flash-bad .face{border-color:var(--red);background:var(--red-bg)}
 .flash.flash-ok{transform:translateX(30px) scale(.97);opacity:.6;transition:transform .2s,opacity .2s}
 .flash.flash-bad{transform:translateX(-30px) scale(.97);opacity:.6;transition:transform .2s,opacity .2s}
 

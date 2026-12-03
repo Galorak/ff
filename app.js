@@ -149,13 +149,15 @@ function pickDecks() {
   openModal(`
     <h3>Misturar coleções</h3>
     <p class="sub">Selecione 2 ou mais coleções.</p>
+    <input class="search" id="pick-q" type="search" placeholder="🔍 Buscar coleção pelo nome…" autocomplete="off">
     <div class="pick-list">
-      ${filled.map(d => `<label class="pick" style="--deck:${esc(d.color)}">
+      ${filled.map(d => `<label class="pick" style="--deck:${esc(d.color)}" data-name="${esc(norm(d.name))}">
         <input type="checkbox" value="${d.id}">
         <span class="emoji">${esc(d.emoji || '📚')}</span>
         <span class="grow"><b>${esc(d.name)}</b><small>${plural(cardsOf(d.id).length, 'card', 'cards')}</small></span>
         <span class="tick">✓</span>
       </label>`).join('')}
+      <div class="empty" id="pick-none" hidden>Nenhuma coleção com esse nome.</div>
     </div>
     <div class="row end"><button class="btn ghost" data-x>Cancelar</button><button class="btn" data-ok disabled>Continuar</button></div>`, m => {
       const ok = m.querySelector('[data-ok]');
@@ -166,6 +168,12 @@ function pickDecks() {
         ok.textContent = sel.size < 2 ? 'Continuar' : `Continuar (${sel.size})`;
       });
       ok.onclick = () => { closeModal(); go('setup', { deckIds: [...sel], back: view }); };
+      const pq = m.querySelector('#pick-q');
+      pq.oninput = () => {
+        const t = norm(pq.value); let shown = 0;
+        m.querySelectorAll('.pick').forEach(p => { const v = !t || p.dataset.name.includes(t); p.hidden = !v; shown += v; });
+        m.querySelector('#pick-none').hidden = shown > 0;
+      };
     });
 }
 
@@ -488,13 +496,14 @@ function renderStudy() {
         </div>
       </div>
       ${S.deckIds.length > 1 ? `<div class="from-deck">${esc(deck.emoji || '')} ${esc(deck.name || '')}</div>` : ''}
-      <div class="flash ${S.mode === 'flip' && S.state !== 'ask' ? 'flipped' : ''} ${S.mode === 'flip' && S.state === 'ask' ? 'tappable' : ''}" id="flash">
+      <div class="flash ${S.mode === 'flip' && S.state !== 'ask' ? 'flipped' : ''} ${S.mode === 'flip' ? 'tappable' : ''}" id="flash">
         <div class="flash-inner">
           <div class="face front">
             <div class="content ${mono} ${isLong(ask) ? 'long' : ''}">${esc(ask)}</div>
-            ${S.mode === 'flip' && S.state === 'ask' ? '<span class="hint-tap">toque para ver a resposta</span>' : ''}</div>
+            ${S.mode === 'flip' ? '<span class="hint-tap">toque para ver a resposta</span>' : ''}</div>
           <div class="face back">
-            <div class="content ${mono} ${isLong(ans) ? 'long' : ''}">${S.mode === 'flip' ? esc(ans) : ''}</div></div>
+            <div class="content ${mono} ${isLong(ans) ? 'long' : ''}">${S.mode === 'flip' ? esc(ans) : ''}</div>
+            ${S.mode === 'flip' ? '<span class="hint-tap">↺ toque para rever a pergunta</span>' : ''}</div>
         </div>
       </div>
       ${S.mode === 'type' ? `<textarea class="answer-input ${mono} ${S.state === 'wrong' ? 'is-bad' : S.state === 'right' ? 'is-ok' : ''}" id="inp" rows="1" placeholder="Digite a resposta…" ${S.state !== 'ask' ? 'readonly' : ''}>${esc(S.typed || '')}</textarea>` : ''}
@@ -507,7 +516,7 @@ function renderStudy() {
   inner.style.minHeight = Math.min(Math.max(base, h), 520) + 'px';
 
   $('#quit').onclick = endSession;
-  if (S.mode === 'flip' && S.state === 'ask') $('#flash').onclick = flip;
+  if (S.mode === 'flip') $('#flash').onclick = () => S.state === 'ask' ? flip() : turnCard();
   const inp = $('#inp');
   if (inp && S.state === 'ask') {
     inp.focus();
@@ -533,9 +542,11 @@ function footerHtml(ans, mono) {
 function flip() {
   if (S.state !== 'ask') return;
   S.state = 'shown';
-  $('#flash').classList.add('flipped'); $('#flash').classList.remove('tappable'); $('.hint-tap')?.remove();
+  $('#flash').classList.add('flipped');
   $('.footer-in').innerHTML = footerHtml(); bindActs();
 }
+/* depois de ver a resposta, a carta pode ser virada de volta quantas vezes quiser */
+function turnCard() { if (S.state === 'shown') $('#flash').classList.toggle('flipped'); }
 function verify() {
   const [, ans] = qa(curCard(), S.cur.dir);
   const r = check(S.typed || '', ans);
@@ -603,12 +614,13 @@ document.addEventListener('keydown', e => {
   if (!$('#modal').hidden) { if (e.key === 'Escape') closeModal(); return; }
   if (view.name !== 'study' || !S) return;
   if (e.key === 'Escape') return endSession();
-  const typing = e.target.matches('textarea:not([readonly]),input');
+  const typing = !!e.target.matches?.('textarea:not([readonly]),input');
   if (S.mode === 'flip') {
     if (S.state === 'ask' && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); flip(); }
     else if (S.state === 'shown') {
       if (e.key === '1' || e.key === 'ArrowLeft') actions.wrong();
-      if (e.key === '2' || e.key === 'ArrowRight' || e.key === ' ' || e.key === 'Enter') { e.preventDefault(); actions.right(); }
+      if (e.key === ' ' || e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); turnCard(); }
+      if (e.key === '2' || e.key === 'ArrowRight' || e.key === 'Enter') { e.preventDefault(); actions.right(); }
     }
   } else if (S.state !== 'ask' && e.key === 'Enter' && !typing) { e.preventDefault(); advance(); }
 });
