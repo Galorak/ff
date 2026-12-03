@@ -7,7 +7,7 @@ header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
 header('X-Content-Type-Options: nosniff');
 
-const TOKEN_DAYS = 180;
+const TOKEN_DAYS = 365;
 const MAX_DATA_BYTES = 8 * 1024 * 1024;
 
 function out(array $data, int $code = 200): never {
@@ -77,13 +77,22 @@ function auth_user(bool $required = true): ?array {
         if ($required) fail('Faça login novamente.', 401);
         return null;
     }
-    $st = db()->prepare('SELECT u.id, u.email FROM ff_tokens t JOIN ff_users u ON u.id = t.user_id WHERE t.hash = ? AND t.expires > ?');
-    $st->execute([hash('sha256', $tok), now_ms()]);
+    $hash = hash('sha256', $tok);
+    $now = now_ms();
+    $st = db()->prepare('SELECT u.id, u.email, t.expires FROM ff_tokens t JOIN ff_users u ON u.id = t.user_id WHERE t.hash = ? AND t.expires > ?');
+    $st->execute([$hash, $now]);
     $u = $st->fetch();
     if (!$u) {
         if ($required) fail('Sessão expirada. Faça login novamente.', 401);
         return null;
     }
+    // renovação automática: cada uso empurra o vencimento para frente,
+    // então quem usa o app nunca é deslogado (só vence após TOKEN_DAYS sem nenhum uso)
+    $full = $now + TOKEN_DAYS * 86400000;
+    if ((int) $u['expires'] < $full - 86400000) {
+        db()->prepare('UPDATE ff_tokens SET expires = ? WHERE hash = ?')->execute([$full, $hash]);
+    }
+    unset($u['expires']);
     $u['id'] = (int) $u['id'];
     return $u;
 }
