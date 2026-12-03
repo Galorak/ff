@@ -221,6 +221,10 @@ let view = { name: 'home' };
 function go(name, params = {}) { view = { name, ...params }; render(); window.scrollTo(0, 0); }
 document.addEventListener('click', e => { const n = e.target.closest('[data-nav]'); if (n) { if (S) endSession(); else go(n.dataset.nav); } });
 function render() {
+  // sem conta logada, a primeira (e única) tela é a de login
+  const loggedOut = !sync.token;
+  document.body.classList.toggle('auth-mode', loggedOut);
+  if (loggedOut) { S = null; document.body.classList.remove('in-study'); return renderAuth(); }
   document.body.classList.toggle('in-study', view.name === 'study');
   if (view.name === 'home') renderHome();
   else if (view.name === 'deck') renderDeck();
@@ -928,7 +932,9 @@ async function syncNow() {
 function sessionExpired() {
   sync.token = ''; sync.version = 0; sync.dirty = true; saveSync();
   setSyncState('idle');
-  toast('Sua sessão expirou. Entre de novo para sincronizar.');
+  authMode = 'login'; view = { name: 'home', email: sync.email };
+  closeModal(); render();
+  toast('Sua sessão expirou. Entre de novo.');
 }
 
 let syncMsg = '';
@@ -962,36 +968,60 @@ function accountModal() {
       });
     return;
   }
-  let mode = 'login';
-  const draw = () => openModal(`
-    <h3>${mode === 'login' ? 'Entrar' : 'Criar conta'}</h3>
-    <p class="sub">Com uma conta, suas coleções ficam salvas na nuvem e aparecem em todos os seus aparelhos.${db.cards.length ? ' Os cards deste navegador serão enviados para a conta.' : ''}</p>
-    <form id="acc-form" autocomplete="on">
-      <div class="field"><label for="acc-email">E-mail</label><input id="acc-email" type="email" autocomplete="email" required autofocus></div>
-      <div class="field"><label for="acc-pass">Senha</label><input id="acc-pass" type="password" autocomplete="${mode === 'login' ? 'current-password' : 'new-password'}" minlength="${mode === 'login' ? 1 : 8}" required>
-        ${mode === 'register' ? '<div class="help">Mínimo de 8 caracteres. Guarde bem: ainda não há recuperação de senha por e-mail.</div>' : ''}</div>
-      <div class="acc-error" id="acc-err" hidden></div>
-      <button class="btn wide" type="submit" id="acc-go">${mode === 'login' ? 'Entrar' : 'Criar conta'}</button>
-    </form>
-    <p class="acc-switch">${mode === 'login' ? 'Ainda não tem conta?' : 'Já tem conta?'} <button class="link" id="acc-toggle">${mode === 'login' ? 'Criar conta' : 'Entrar'}</button></p>`, m => {
-      m.querySelector('#acc-toggle').onclick = () => { mode = mode === 'login' ? 'register' : 'login'; draw(); };
-      m.querySelector('#acc-form').onsubmit = async e => {
-        e.preventDefault();
-        const btn = m.querySelector('#acc-go'), err = m.querySelector('#acc-err');
-        btn.disabled = true; err.hidden = true;
-        try {
-          const r = await api('auth.php?action=' + mode, { method: 'POST', body: { email: m.querySelector('#acc-email').value, password: m.querySelector('#acc-pass').value } });
-          const pristine = [...db.decks, ...db.cards].every(i => !i.updated);
-          sync = { token: r.token, email: r.email, version: 0, dirty: true, last: 0, dropSeed: pristine }; saveSync();
-          closeModal(); setSyncState('syncing');
-          toast(mode === 'login' ? 'Bem-vindo de volta!' : 'Conta criada!');
-          await syncNow();
-        } catch (ex) {
-          err.textContent = ex.message; err.hidden = false; btn.disabled = false;
-        }
-      };
-    });
-  draw();
+  render();
+}
+
+/* tela de login / cadastro (primeira tela do site) */
+let authMode = 'login';
+function renderAuth() {
+  const m = authMode;
+  const local = db.cards.some(c => c.updated);   // cards criados neste navegador antes de existir conta
+  app.innerHTML = `
+    <div class="auth pop">
+      <div class="auth-hero">
+        <div class="auth-logo"><i></i><i></i></div>
+        <h1>Flash<b>Cards</b></h1>
+        <p>Crie suas coleções, estude no seu ritmo e continue de qualquer aparelho.</p>
+      </div>
+      <div class="auth-card">
+        <div class="auth-tabs" role="tablist">
+          <button role="tab" aria-selected="${m === 'login'}" class="${m === 'login' ? 'on' : ''}" data-mode="login">Entrar</button>
+          <button role="tab" aria-selected="${m === 'register'}" class="${m === 'register' ? 'on' : ''}" data-mode="register">Criar conta</button>
+        </div>
+        <form id="acc-form" autocomplete="on">
+          <div class="field"><label for="acc-email">E-mail</label><input id="acc-email" type="email" autocomplete="email" inputmode="email" required value="${esc(view.email || '')}"></div>
+          <div class="field"><label for="acc-pass">Senha</label>
+            <div class="pass-wrap"><input id="acc-pass" type="password" autocomplete="${m === 'login' ? 'current-password' : 'new-password'}" minlength="${m === 'login' ? 1 : 8}" required>
+            <button type="button" class="pass-eye" id="pass-eye" aria-label="Mostrar senha" title="Mostrar senha">👁</button></div>
+            ${m === 'register' ? '<div class="help">Mínimo de 8 caracteres. Guarde bem: ainda não há recuperação de senha por e-mail.</div>' : ''}</div>
+          <div class="acc-error" id="acc-err" hidden></div>
+          <button class="btn wide big" type="submit" id="acc-go">${m === 'login' ? 'Entrar' : 'Criar conta'}</button>
+        </form>
+        ${local ? '<p class="auth-note">Os cards que você criou neste navegador serão enviados para a sua conta.</p>' : ''}
+      </div>
+    </div>`;
+  app.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => {
+    view.email = $('#acc-email').value; authMode = b.dataset.mode; renderAuth(); $('#acc-email').value ? $('#acc-pass').focus() : $('#acc-email').focus();
+  });
+  $('#pass-eye').onclick = () => { const p = $('#acc-pass'); p.type = p.type === 'password' ? 'text' : 'password'; p.focus(); };
+  const em = $('#acc-email'); if (!em.value && matchMedia('(min-width: 700px)').matches) em.focus();
+  $('#acc-form').onsubmit = async e => {
+    e.preventDefault();
+    const btn = $('#acc-go'), err = $('#acc-err');
+    btn.disabled = true; btn.textContent = m === 'login' ? 'Entrando…' : 'Criando conta…'; err.hidden = true;
+    try {
+      const r = await api('auth.php?action=' + m, { method: 'POST', body: { email: em.value, password: $('#acc-pass').value } });
+      const pristine = [...db.decks, ...db.cards].every(i => !i.updated);
+      sync = { token: r.token, email: r.email, version: 0, dirty: true, last: 0, dropSeed: pristine }; saveSync();
+      view = { name: 'home' };
+      setSyncState('syncing');
+      await syncNow();
+      render();
+      toast(m === 'login' ? 'Bem-vindo de volta!' : 'Conta criada!');
+    } catch (ex) {
+      err.textContent = ex.message; err.hidden = false; btn.disabled = false; btn.textContent = m === 'login' ? 'Entrar' : 'Criar conta';
+    }
+  };
 }
 
 async function logout() {
