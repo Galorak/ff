@@ -1,0 +1,4 @@
+Options -Indexes
+<FilesMatch "^\.(git|env)|\.(sqlite|md)$">
+  Require all denied
+</FilesMatch>

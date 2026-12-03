@@ -1,0 +1,5 @@
+Options -Indexes
+# arquivos internos (_lib.php, _secrets.php) não podem ser acessados pela web
+<FilesMatch "^_">
+  Require all denied
+</FilesMatch>

@@ -182,6 +182,27 @@ h2{font-size:20px;font-weight:800;margin:28px 0 12px}
 .voice-row select{flex:1;min-width:180px;padding:9px 10px;border:2px solid var(--border);border-radius:12px;background:var(--surface-2);font-weight:700}
 .voice-none{color:var(--muted);font-size:14px;font-weight:600}
 .voice-tip{margin:4px 0 0;color:var(--muted);font-size:13px;font-weight:600}
+/* conta */
+.acc-btn{position:relative;display:flex;align-items:center;gap:6px;height:40px;min-width:40px;padding:0 12px;border-radius:12px;border:2px solid var(--border);background:var(--surface);font-weight:900;font-size:14px;color:var(--blue)}
+.acc-btn:hover{background:var(--surface-2)}
+.acc-btn .acc-icon{font-size:18px;line-height:1}
+.acc-btn .acc-label:empty{display:none}
+.acc-btn:not([data-state="out"]){padding:0 9px}
+.acc-btn::after{content:"";position:absolute;right:-3px;top:-3px;width:11px;height:11px;border-radius:50%;border:2px solid var(--surface);display:none}
+.acc-btn[data-state="ok"]::after,.acc-btn[data-state="idle"]::after{display:block;background:var(--green)}
+.acc-btn[data-state="syncing"]::after{display:block;background:var(--blue);animation:blink 1s infinite}
+.acc-btn[data-state="offline"]::after{display:block;background:var(--faint)}
+.acc-btn[data-state="error"]::after{display:block;background:var(--red)}
+@keyframes blink{50%{opacity:.25}}
+.acc-card{display:flex;gap:12px;align-items:center;padding:12px;border:2px solid var(--border);border-radius:14px;margin-bottom:14px}
+.acc-avatar{width:44px;height:44px;flex:none;border-radius:50%;display:grid;place-items:center;background:var(--blue);color:#fff;font-weight:900;font-size:20px}
+.acc-card b{overflow-wrap:anywhere}
+.acc-status{font-size:13px;font-weight:700;color:var(--muted)}
+.acc-status .st-ok{color:var(--green-d)}
+.acc-status .st-error{color:var(--red)}
+.acc-error{background:var(--red-bg);color:var(--red);font-weight:800;padding:10px 12px;border-radius:12px;margin-bottom:12px;font-size:14px}
+.acc-switch{text-align:center;color:var(--muted);font-weight:700;margin:16px 0 0}
+.link{border:0;background:none;color:var(--blue);font-weight:900;padding:0;text-decoration:underline}
 .lang-row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 
 .flash{perspective:1200px;margin-bottom:18px;transition:transform .2s}

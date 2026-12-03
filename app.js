@@ -7,7 +7,7 @@ const COLORS = ['#58cc02','#1cb0f6','#ce82ff','#ff9600','#ff4b4b','#ffc800','#2b
 
 const $ = (s, el = document) => el.querySelector(s);
 const app = $('#app');
-const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const plural = (n, s, p) => `${n} ${n === 1 ? s : p}`;
 const pick = a => a[Math.floor(Math.random() * a.length)];
@@ -24,13 +24,54 @@ function load() {
 }
 function normalizeDb(d) {
   d.settings = Object.assign({ mode: 'flip', dir: 'front', voice: 'off', theme: '' }, d.settings || {});
-  d.decks.forEach(k => { k.langFront = k.langFront || 'pt-BR'; k.langBack = k.langBack || 'pt-BR'; });
+  d.deleted = d.deleted && typeof d.deleted === 'object' ? d.deleted : {};
+  d.decks.forEach(k => {
+    k.langFront = k.langFront || 'pt-BR'; k.langBack = k.langBack || 'pt-BR';
+    if (k.updated == null) k.updated = k.created || 0;
+  });
   d.cards.forEach(c => {
     c.stats = c.stats || { right: 0, wrong: 0 }; c.mistake = c.mistake || 0;
     if (c.box == null) c.box = 0;
     if (c.due == null) c.due = 0;
+    if (c.updated == null) c.updated = c.created || 0;
   });
+  d.decks.sort((a, b) => (a.created || 0) - (b.created || 0));
   return d;
+}
+
+/* ---------- controle de alterações (para sincronizar) ----------
+   Guarda uma "foto" de cada coleção/card. Ao salvar, o que mudou ganha `updated = agora`
+   e o que sumiu vira uma marca em `deleted`, para a exclusão chegar aos outros aparelhos. */
+let snap = new Map();
+const itemKey = it => { const { updated, ...rest } = it; return JSON.stringify(rest); };
+function takeSnap() { snap = new Map(); [...db.decks, ...db.cards].forEach(i => snap.set(i.id, itemKey(i))); }
+function trackChanges() {
+  const now = Date.now(); let changed = false; const seen = new Set();
+  for (const it of [...db.decks, ...db.cards]) {
+    seen.add(it.id);
+    const k = itemKey(it);
+    if (snap.get(it.id) !== k) { it.updated = now; snap.set(it.id, k); changed = true; }
+    if (db.deleted[it.id]) { delete db.deleted[it.id]; changed = true; }
+  }
+  for (const id of [...snap.keys()]) if (!seen.has(id)) { db.deleted[id] = now; snap.delete(id); changed = true; }
+  return changed;
+}
+/* junta duas versões: em cada item vence a alteração mais recente; exclusões valem se forem mais novas */
+function mergeData(local, remote) {
+  const deleted = { ...(remote.deleted || {}) };
+  for (const [id, t] of Object.entries(local.deleted || {})) if (!(deleted[id] >= t)) deleted[id] = t;
+  const join = (mine, theirs) => {
+    const m = new Map();
+    for (const it of [...(theirs || []), ...(mine || [])]) {
+      const p = m.get(it.id);
+      if (!p || (it.updated || 0) > (p.updated || 0)) m.set(it.id, it);
+    }
+    return [...m.values()].filter(it => !(deleted[it.id] >= (it.updated || 0)));
+  };
+  // marcas de exclusão com mais de 180 dias podem ser esquecidas
+  const old = Date.now() - 180 * 864e5;
+  for (const id of Object.keys(deleted)) if (deleted[id] < old) delete deleted[id];
+  return { decks: join(local.decks, remote.decks), cards: join(local.cards, remote.cards), deleted };
 }
 
 /* ---------- repetição espaçada ----------
@@ -102,14 +143,22 @@ if (canSpeak) {
   loadVoices();
   speechSynthesis.addEventListener?.('voiceschanged', () => { loadVoices(); if (view.name === 'setup') renderSetup(); });
 }
-function save() {
+function persist() {
   try { localStorage.setItem(KEY, JSON.stringify(db)); }
   catch (e) { toast('Não foi possível salvar (armazenamento cheio ou bloqueado).'); }
 }
-const newCard = (deckId, front, back) => ({ id: uid(), deckId, front, back, stats: { right: 0, wrong: 0 }, mistake: 0, box: 0, due: 0, created: Date.now() });
+function save() {
+  const changed = trackChanges();
+  persist();
+  if (changed) markDirty();
+}
+function newCard(deckId, front, back) {
+  return { id: uid(), deckId, front, back, stats: { right: 0, wrong: 0 }, mistake: 0, box: 0, due: 0, created: Date.now() };
+}
+/* coleções de exemplo: ids fixos e updated = 0, para não duplicarem nem sobrescreverem a conta ao sincronizar */
 function seed() {
-  const abc = { id: uid(), name: 'Abecedário', emoji: '🔤', color: '#58cc02', mono: false, created: Date.now() };
-  const prog = { id: uid(), name: 'Programação', emoji: '💻', color: '#1cb0f6', mono: true, created: Date.now() + 1 };
+  const abc = { id: 'seed-abc', name: 'Abecedário', emoji: '🔤', color: '#58cc02', mono: false, created: 1, updated: 0 };
+  const prog = { id: 'seed-prog', name: 'Programação', emoji: '💻', color: '#1cb0f6', mono: true, created: 2, updated: 0 };
   const words = ['Abelha','Bola','Casa','Dado','Elefante','Faca','Gato','Hipopótamo','Igreja','Jacaré','Kiwi','Leão','Macaco','Navio','Ovo','Pato','Queijo','Rato','Sapo','Tatu','Uva','Vaca','Wi-fi','Xícara','Yoga','Zebra'];
   const progCards = [
     ['O que significa HTML?', 'HyperText Markup Language'],
@@ -125,7 +174,10 @@ function seed() {
   ];
   return normalizeDb({
     decks: [abc, prog],
-    cards: [...words.map(w => newCard(abc.id, w[0], w)), ...progCards.map(([f, b]) => newCard(prog.id, f, b))],
+    cards: [
+      ...words.map((w, i) => ({ ...newCard(abc.id, w[0], w), id: `seed-abc-${i}`, created: 10 + i, updated: 0 })),
+      ...progCards.map(([f, b], i) => ({ ...newCard(prog.id, f, b), id: `seed-prog-${i}`, created: 100 + i, updated: 0 }))
+    ],
     settings: {}
   });
 }
@@ -489,7 +541,7 @@ function bulkAdd(d) {
 $('#btn-backup').onclick = () => {
   openModal(`
     <h3>Backup</h3>
-    <p class="sub">Seus cards ficam salvos neste navegador. Exporte um arquivo para guardar ou levar para outro aparelho.</p>
+    <p class="sub">${sync.token ? 'Seus cards estão salvos na sua conta. Você também pode exportar uma cópia em arquivo.' : 'Seus cards ficam salvos só neste navegador. Exporte um arquivo para guardar uma cópia, ou entre numa conta para sincronizar.'}</p>
     <div class="row" style="margin-bottom:18px">
       <button class="btn blue" data-exp>Exportar</button>
       <label class="btn ghost" style="cursor:pointer">Importar<input type="file" accept=".json,application/json" hidden data-imp></label>
@@ -513,7 +565,7 @@ $('#btn-backup').onclick = () => {
           openModal(`<h3>Importar</h3><p>O arquivo tem ${plural(data.decks.length, 'coleção', 'coleções')} e ${plural(data.cards.length, 'card', 'cards')}.</p>
             <div class="row end"><button class="btn ghost" data-x>Cancelar</button><button class="btn blue" data-merge>Juntar</button><button class="btn red" data-rep>Substituir tudo</button></div>`, m2 => {
               m2.querySelector('[data-x]').onclick = closeModal;
-              m2.querySelector('[data-rep]').onclick = () => { db = normalizeDb(data); save(); closeModal(); go('home'); toast('Backup restaurado'); };
+              m2.querySelector('[data-rep]').onclick = () => { const del = db.deleted, st = db.settings; db = normalizeDb({ ...data, settings: st }); db.deleted = { ...del, ...db.deleted }; save(); closeModal(); go('home'); toast('Backup restaurado'); };
               m2.querySelector('[data-merge]').onclick = () => {
                 const ids = new Set(db.decks.map(d => d.id)), cids = new Set(db.cards.map(c => c.id));
                 data.decks.forEach(d => { if (!ids.has(d.id)) db.decks.push(d); });
@@ -523,8 +575,8 @@ $('#btn-backup').onclick = () => {
             });
         }).catch(() => toast('Arquivo inválido.'));
       };
-      m.querySelector('[data-reset]').onclick = () => confirmBox('Apagar tudo?', 'Todas as coleções e cards serão apagados deste navegador. Exporte um backup antes se quiser guardar.', 'Apagar tudo', () => {
-        db = normalizeDb({ decks: [], cards: [], settings: { theme: db.settings.theme } }); save(); go('home');
+      m.querySelector('[data-reset]').onclick = () => confirmBox('Apagar tudo?', sync.token ? 'Todas as coleções e cards serão apagados da sua conta e de todos os aparelhos. Exporte um backup antes se quiser guardar.' : 'Todas as coleções e cards serão apagados deste navegador. Exporte um backup antes se quiser guardar.', 'Apagar tudo', () => {
+        db = normalizeDb({ decks: [], cards: [], deleted: db.deleted, settings: db.settings }); save(); go('home');
       });
     });
 };
@@ -794,5 +846,189 @@ document.addEventListener('keydown', e => {
   } else if (S.state !== 'ask' && e.key === 'Enter' && !typing) { e.preventDefault(); advance(); }
 });
 
+/* ---------- conta e sincronização ---------- */
+const SYNC_KEY = 'ff-sync';
+function loadSync() {
+  try { return Object.assign({ token: '', email: '', version: 0, dirty: false, last: 0 }, JSON.parse(localStorage.getItem(SYNC_KEY) || '{}')); }
+  catch (e) { return { token: '', email: '', version: 0, dirty: false, last: 0 }; }
+}
+var sync = loadSync();
+function saveSync() { try { localStorage.setItem(SYNC_KEY, JSON.stringify(sync)); } catch (e) { /* ignora */ } }
+
+let syncState = 'idle';      // idle | syncing | ok | offline | error
+let syncBusy = false, syncAgain = false, syncTimer = null, changeSeq = 0;
+
+function markDirty() {
+  changeSeq++;
+  if (!sync.token) return;
+  sync.dirty = true; saveSync();
+  clearTimeout(syncTimer); syncTimer = setTimeout(syncNow, 1500);
+}
+
+async function api(path, { method = 'GET', body } = {}) {
+  let res;
+  try {
+    res = await fetch('api/' + path, {
+      method, cache: 'no-store',
+      headers: { 'Content-Type': 'application/json', ...(sync.token ? { 'X-Auth-Token': sync.token } : {}) },
+      body: body ? JSON.stringify(body) : undefined
+    });
+  } catch (e) { const err = new Error('Sem conexão com a internet.'); err.offline = true; throw err; }
+  let j = {};
+  try { j = await res.json(); } catch (e) { /* resposta vazia */ }
+  if (!res.ok && res.status !== 409) {
+    const err = new Error(j.error || `Erro ${res.status}`); err.status = res.status; throw err;
+  }
+  j.status = res.status;
+  return j;
+}
+
+/* aplica a versão juntada; só redesenha a tela se algo mudou e se ninguém está digitando */
+function applyMerged(m) {
+  const before = JSON.stringify([db.decks, db.cards]);
+  db.decks = m.decks; db.cards = m.cards; db.deleted = m.deleted;
+  db = normalizeDb(db); takeSnap(); persist();
+  if (before !== JSON.stringify([db.decks, db.cards])) {
+    const typing = app.contains(document.activeElement) && document.activeElement.matches('input,textarea');
+    if (view.name !== 'study' && !typing) render();
+  }
+}
+
+async function syncNow() {
+  if (!sync.token) return;
+  if (syncBusy) { syncAgain = true; return; }
+  syncBusy = true; setSyncState('syncing');
+  try {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const r = await api('sync.php');
+      // aparelho novo só com as coleções de exemplo intocadas: não mistura com a conta que já tem dados
+      if (sync.dropSeed && r.data && r.data.decks.length) { db.decks = []; db.cards = []; takeSnap(); }
+      sync.dropSeed = false;
+      if (r.data) applyMerged(mergeData(db, r.data));
+      if (!sync.dirty && r.data) { sync.version = r.version; break; }
+      const seq = changeSeq;
+      const p = await api('sync.php', { method: 'POST', body: { baseVersion: r.version, data: { decks: db.decks, cards: db.cards, deleted: db.deleted } } });
+      if (p.status === 409) continue;   // alguém salvou antes: busca de novo, junta e tenta outra vez
+      sync.version = p.version;
+      if (seq === changeSeq) sync.dirty = false;
+      break;
+    }
+    sync.last = Date.now(); saveSync();
+    setSyncState('ok');
+  } catch (e) {
+    if (e.status === 401) { sessionExpired(); }
+    else setSyncState(e.offline ? 'offline' : 'error', e.message);
+  } finally {
+    syncBusy = false;
+    if (syncAgain) { syncAgain = false; setTimeout(syncNow, 300); }
+  }
+}
+
+function sessionExpired() {
+  sync.token = ''; sync.version = 0; sync.dirty = true; saveSync();
+  setSyncState('idle');
+  toast('Sua sessão expirou. Entre de novo para sincronizar.');
+}
+
+let syncMsg = '';
+function setSyncState(s, msg = '') {
+  syncState = s; syncMsg = msg;
+  const b = $('#btn-account'); if (!b) return;
+  const labels = { idle: 'Entrar', syncing: 'Sincronizando…', ok: 'Sincronizado', offline: 'Sem internet — salvo neste aparelho', error: 'Erro ao sincronizar' };
+  b.dataset.state = sync.token ? s : 'out';
+  b.title = sync.token ? `${sync.email} · ${labels[s] || ''}` : 'Entrar para sincronizar entre aparelhos';
+  b.querySelector('.acc-label').textContent = sync.token ? '' : 'Entrar';
+  if (!$('#modal').hidden && $('#acc-status')) $('#acc-status').innerHTML = statusHtml();
+}
+function statusHtml() {
+  const t = { idle: '', syncing: '↻ Sincronizando…', ok: `✓ Sincronizado${sync.last ? ' · ' + new Date(sync.last).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : ''}`, offline: '● Sem internet. Suas alterações ficam salvas aqui e sobem quando a conexão voltar.', error: '⚠ ' + esc(syncMsg || 'Erro ao sincronizar.') };
+  return `<span class="st-${syncState}">${t[syncState] || ''}</span>`;
+}
+
+function accountModal() {
+  if (sync.token) {
+    openModal(`
+      <h3>Sua conta</h3>
+      <div class="acc-card"><span class="acc-avatar">${esc(sync.email[0] || '?').toUpperCase()}</span><div class="grow"><b>${esc(sync.email)}</b><div id="acc-status" class="acc-status">${statusHtml()}</div></div></div>
+      <p class="sub">Suas coleções ficam salvas na nuvem e sincronizam entre todos os aparelhos onde você entrar com esta conta.</p>
+      <div class="row" style="justify-content:space-between">
+        <button class="btn ghost danger small" data-del-acc>Excluir conta</button>
+        <span class="row"><button class="btn ghost" data-out>Sair</button><button class="btn blue" data-sync>Sincronizar agora</button></span>
+      </div>`, m => {
+        m.querySelector('[data-sync]').onclick = () => syncNow();
+        m.querySelector('[data-out]').onclick = () => confirmBox('Sair da conta?', 'Suas coleções continuam salvas na conta. Neste navegador elas serão removidas até você entrar de novo.', 'Sair', logout);
+        m.querySelector('[data-del-acc]').onclick = deleteAccountModal;
+      });
+    return;
+  }
+  let mode = 'login';
+  const draw = () => openModal(`
+    <h3>${mode === 'login' ? 'Entrar' : 'Criar conta'}</h3>
+    <p class="sub">Com uma conta, suas coleções ficam salvas na nuvem e aparecem em todos os seus aparelhos.${db.cards.length ? ' Os cards deste navegador serão enviados para a conta.' : ''}</p>
+    <form id="acc-form" autocomplete="on">
+      <div class="field"><label for="acc-email">E-mail</label><input id="acc-email" type="email" autocomplete="email" required autofocus></div>
+      <div class="field"><label for="acc-pass">Senha</label><input id="acc-pass" type="password" autocomplete="${mode === 'login' ? 'current-password' : 'new-password'}" minlength="${mode === 'login' ? 1 : 8}" required>
+        ${mode === 'register' ? '<div class="help">Mínimo de 8 caracteres. Guarde bem: ainda não há recuperação de senha por e-mail.</div>' : ''}</div>
+      <div class="acc-error" id="acc-err" hidden></div>
+      <button class="btn wide" type="submit" id="acc-go">${mode === 'login' ? 'Entrar' : 'Criar conta'}</button>
+    </form>
+    <p class="acc-switch">${mode === 'login' ? 'Ainda não tem conta?' : 'Já tem conta?'} <button class="link" id="acc-toggle">${mode === 'login' ? 'Criar conta' : 'Entrar'}</button></p>`, m => {
+      m.querySelector('#acc-toggle').onclick = () => { mode = mode === 'login' ? 'register' : 'login'; draw(); };
+      m.querySelector('#acc-form').onsubmit = async e => {
+        e.preventDefault();
+        const btn = m.querySelector('#acc-go'), err = m.querySelector('#acc-err');
+        btn.disabled = true; err.hidden = true;
+        try {
+          const r = await api('auth.php?action=' + mode, { method: 'POST', body: { email: m.querySelector('#acc-email').value, password: m.querySelector('#acc-pass').value } });
+          const pristine = [...db.decks, ...db.cards].every(i => !i.updated);
+          sync = { token: r.token, email: r.email, version: 0, dirty: true, last: 0, dropSeed: pristine }; saveSync();
+          closeModal(); setSyncState('syncing');
+          toast(mode === 'login' ? 'Bem-vindo de volta!' : 'Conta criada!');
+          await syncNow();
+        } catch (ex) {
+          err.textContent = ex.message; err.hidden = false; btn.disabled = false;
+        }
+      };
+    });
+  draw();
+}
+
+async function logout() {
+  if (sync.dirty) { try { await syncNow(); } catch (e) { /* ignora */ } }
+  if (sync.dirty && !confirm('Algumas alterações ainda não foram enviadas (sem internet). Sair mesmo assim e perdê-las?')) return;
+  api('auth.php?action=logout', { method: 'POST' }).catch(() => {});
+  sync = { token: '', email: '', version: 0, dirty: false, last: 0 }; saveSync();
+  const st = db.settings;
+  db = seed(); db.settings = st; takeSnap(); persist();
+  setSyncState('idle'); go('home'); toast('Você saiu da conta.');
+}
+
+function deleteAccountModal() {
+  openModal(`
+    <h3>Excluir conta</h3>
+    <p>Isso apaga sua conta e <b>todas as coleções salvas nela</b>, para sempre. Os cards deste navegador também serão removidos.</p>
+    <div class="field"><label for="del-pass">Confirme sua senha</label><input id="del-pass" type="password" autocomplete="current-password" autofocus></div>
+    <div class="acc-error" id="del-err" hidden></div>
+    <div class="row end"><button class="btn ghost" data-x>Cancelar</button><button class="btn red" data-ok>Excluir conta</button></div>`, m => {
+      m.querySelector('[data-x]').onclick = closeModal;
+      m.querySelector('[data-ok]').onclick = async () => {
+        try {
+          await api('auth.php?action=delete', { method: 'POST', body: { password: m.querySelector('#del-pass').value } });
+          sync = { token: '', email: '', version: 0, dirty: false, last: 0 }; saveSync();
+          const st = db.settings; db = seed(); db.settings = st; takeSnap(); persist();
+          closeModal(); setSyncState('idle'); go('home'); toast('Conta excluída.');
+        } catch (ex) { const e = m.querySelector('#del-err'); e.textContent = ex.message; e.hidden = false; }
+      };
+    });
+}
+
+$('#btn-account').onclick = accountModal;
+window.addEventListener('online', () => syncNow());
+document.addEventListener('visibilitychange', () => { if (sync.token && (document.visibilityState === 'visible' || sync.dirty)) syncNow(); });
+setInterval(() => { if (sync.token && document.visibilityState === 'visible') syncNow(); }, 60e3);
+
+takeSnap();
+setSyncState('idle');
 render();
+if (sync.token) syncNow();
 })();
