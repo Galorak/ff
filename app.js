@@ -23,15 +23,59 @@ function load() {
   return seed();
 }
 function normalizeDb(d) {
-  d.settings = Object.assign({ mode: 'flip', dir: 'front', theme: '' }, d.settings || {});
-  d.cards.forEach(c => { c.stats = c.stats || { right: 0, wrong: 0 }; c.mistake = c.mistake || 0; });
+  d.settings = Object.assign({ mode: 'flip', dir: 'front', voice: 'off', theme: '' }, d.settings || {});
+  d.decks.forEach(k => { k.langFront = k.langFront || 'pt-BR'; k.langBack = k.langBack || 'pt-BR'; });
+  d.cards.forEach(c => {
+    c.stats = c.stats || { right: 0, wrong: 0 }; c.mistake = c.mistake || 0;
+    if (c.box == null) c.box = 0;
+    if (c.due == null) c.due = 0;
+  });
   return d;
 }
+
+/* ---------- repetição espaçada ----------
+   Cada card fica numa "caixa". Acertou: sobe de caixa e só volta depois do intervalo dela.
+   Errou: volta para a caixa 0 e reaparece na mesma sessão. */
+const MIN = 60e3, DAY = 864e5;
+const INTERVALS = [0, 10 * MIN, 1 * DAY, 3 * DAY, 7 * DAY, 16 * DAY, 35 * DAY, 90 * DAY];
+const isNew = c => c.stats.right + c.stats.wrong === 0;
+const isDue = (c, now = Date.now()) => c.due <= now;
+function srsCounts(cards) {
+  const now = Date.now(); let fresh = 0, due = 0, later = 0;
+  cards.forEach(c => isNew(c) ? fresh++ : isDue(c, now) ? due++ : later++);
+  return { fresh, due, later };
+}
+function relTime(ms) {
+  const d = ms - Date.now();
+  if (d <= 0) return 'agora';
+  if (d < 3600e3) return `em ${Math.max(1, Math.round(d / MIN))} min`;
+  if (d < DAY - 1800e3) return `em ${Math.round(d / 3600e3)} h`;
+  const days = Math.round(d / DAY);
+  return days === 1 ? 'amanhã' : `em ${days} dias`;
+}
+
+/* ---------- voz ---------- */
+const LANGS = [['pt-BR', 'Português'], ['en-US', 'Inglês'], ['es-ES', 'Espanhol'], ['fr-FR', 'Francês'], ['de-DE', 'Alemão'], ['it-IT', 'Italiano'], ['ja-JP', 'Japonês'], ['zh-CN', 'Chinês'], ['ko-KR', 'Coreano'], ['ru-RU', 'Russo']];
+const canSpeak = 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window;
+function speak(text, lang) {
+  if (!canSpeak) return;
+  const t = String(text).replace(/\p{Extended_Pictographic}/gu, '').replace(/\s*\|\s*/g, ' , ').trim();
+  speechSynthesis.cancel();
+  if (!t) return;
+  const u = new SpeechSynthesisUtterance(t);
+  u.lang = lang || 'pt-BR';
+  const vs = speechSynthesis.getVoices();
+  const v = vs.find(x => x.lang === u.lang) || vs.find(x => x.lang.slice(0, 2) === u.lang.slice(0, 2));
+  if (v) u.voice = v;
+  u.rate = 0.95;
+  speechSynthesis.speak(u);
+}
+if (canSpeak) speechSynthesis.getVoices();
 function save() {
   try { localStorage.setItem(KEY, JSON.stringify(db)); }
   catch (e) { toast('Não foi possível salvar (armazenamento cheio ou bloqueado).'); }
 }
-const newCard = (deckId, front, back) => ({ id: uid(), deckId, front, back, stats: { right: 0, wrong: 0 }, mistake: 0, created: Date.now() });
+const newCard = (deckId, front, back) => ({ id: uid(), deckId, front, back, stats: { right: 0, wrong: 0 }, mistake: 0, box: 0, due: 0, created: Date.now() });
 function seed() {
   const abc = { id: uid(), name: 'Abecedário', emoji: '🔤', color: '#58cc02', mono: false, created: Date.now() };
   const prog = { id: uid(), name: 'Programação', emoji: '💻', color: '#1cb0f6', mono: true, created: Date.now() + 1 };
@@ -182,7 +226,8 @@ function renderSetup() {
   const decks = view.deckIds.map(deckById).filter(Boolean);
   if (!decks.length) return go('home');
   const st = db.settings;
-  const total = decks.reduce((n, d) => n + cardsOf(d.id).length, 0);
+  const all = decks.flatMap(d => cardsOf(d.id));
+  const { fresh, due, later } = srsCounts(all);
   const choice = (key, v, icon, title, desc) => `
     <button class="choice ${st[key] === v ? 'on' : ''}" data-k="${key}" data-v="${v}" aria-pressed="${st[key] === v}">
       <span class="c-icon">${icon}</span><b>${title}</b><small>${desc}</small>
@@ -191,7 +236,12 @@ function renderSetup() {
     <button class="back-link" id="setup-back">← Voltar</button>
     <div class="setup">
       <div class="setup-decks">${decks.map(d => `<span class="chip" style="--deck:${esc(d.color)}">${esc(d.emoji || '📚')} ${esc(d.name)}</span>`).join('')}</div>
-      <p class="sub">${plural(total, 'card', 'cards')}</p>
+      <div class="srs-row">
+        <div class="srs s-due"><b>${due}</b><small>para revisar</small></div>
+        <div class="srs s-new"><b>${fresh}</b><small>${fresh === 1 ? 'novo' : 'novos'}</small></div>
+        <div class="srs s-later"><b>${later}</b><small>em dia</small></div>
+      </div>
+      <p class="srs-note">${due + fresh ? 'Os cards para revisar e os novos vêm primeiro.' : 'Tudo em dia! Você pode adiantar as próximas revisões.'}</p>
 
       <h2>O que aparece na pergunta?</h2>
       <div class="choices three">
@@ -205,11 +255,20 @@ function renderSetup() {
         ${choice('mode', 'flip', '🃏', 'Virando a carta', 'Você diz se acertou ou errou')}
         ${choice('mode', 'type', '⌨️', 'Digitando', 'O app confere sua resposta')}
       </div>
+${canSpeak ? `
+      <h2>Ler os cards em voz alta?</h2>
+      <div class="choices two">
+        ${choice('voice', 'off', '🔇', 'Desligado', 'Sem som')}
+        ${choice('voice', 'on', '🔊', 'Ligado', 'Lê a pergunta e a resposta')}
+      </div>` : ''}
 
       <button class="btn wide big" id="go">Começar</button>
     </div>`;
   $('#setup-back').onclick = () => { const b = view.back || { name: 'home' }; go(b.name, b); };
-  app.querySelectorAll('.choice').forEach(b => b.onclick = () => { db.settings[b.dataset.k] = b.dataset.v; save(); renderSetup(); });
+  app.querySelectorAll('.choice').forEach(b => b.onclick = () => {
+    db.settings[b.dataset.k] = b.dataset.v; save(); renderSetup();
+    if (b.dataset.k === 'voice' && b.dataset.v === 'on') speak('Voz ligada', 'pt-BR');
+  });
   $('#go').onclick = () => startSession(view.deckIds);
 }
 
@@ -246,7 +305,7 @@ function renderDeck() {
       ${list.length ? list.map(c => `
         <div class="card-row" data-edit="${c.id}" tabindex="0">
           <div class="f ${mono}">${esc(c.front)}</div>
-          <div class="b ${mono}">${esc(c.back)}</div>
+          <div class="b"><span class="${mono}">${esc(c.back)}</span><small class="when">${isNew(c) ? 'novo' : isDue(c) ? 'revisar agora' : 'próxima revisão ' + relTime(c.due)}</small></div>
           <button class="del" data-del="${c.id}" title="Excluir" aria-label="Excluir">✕</button>
         </div>`).join('') : `<div class="empty">${cs.length ? 'Nada encontrado.' : 'Nenhum card ainda. Escreva a frente e o verso acima.'}</div>`}
     </div>
@@ -290,7 +349,7 @@ function undoToast(msg, undo) {
 
 function editDeck(d) {
   const isNew = !d;
-  d = d || { id: uid(), name: '', emoji: '📚', color: COLORS[db.decks.length % COLORS.length], mono: false, created: Date.now() };
+  d = d || { id: uid(), name: '', emoji: '📚', color: COLORS[db.decks.length % COLORS.length], mono: false, langFront: 'pt-BR', langBack: 'pt-BR', created: Date.now() };
   let color = d.color;
   openModal(`
     <h3>${isNew ? 'Nova coleção' : 'Editar coleção'}</h3>
@@ -300,6 +359,10 @@ function editDeck(d) {
     </div>
     <div class="field"><label>Cor</label><div class="swatches">${COLORS.map(c => `<button type="button" style="--c:${c}" data-c="${c}" class="${c === color ? 'on' : ''}" aria-label="Cor ${c}"></button>`).join('')}</div></div>
     <label class="check"><input type="checkbox" id="dm" ${d.mono ? 'checked' : ''}> Fonte de código (bom para programação)</label>
+    ${canSpeak ? `<div class="lang-row">
+      <div class="field"><label>Idioma da frente (voz)</label><select id="lf">${LANGS.map(([v, l]) => `<option value="${v}" ${d.langFront === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+      <div class="field"><label>Idioma do verso (voz)</label><select id="lb">${LANGS.map(([v, l]) => `<option value="${v}" ${d.langBack === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+    </div>` : ''}
     <div class="row end">
       ${isNew ? '' : '<button class="btn ghost danger" data-del>Excluir</button><span class="spacer"></span>'}
       <button class="btn ghost" data-x>Cancelar</button><button class="btn" data-ok>${isNew ? 'Criar' : 'Salvar'}</button>
@@ -314,6 +377,7 @@ function editDeck(d) {
         const name = m.querySelector('#dn').value.trim();
         if (!name) { const i = m.querySelector('#dn'); i.classList.add('shake'); i.focus(); setTimeout(() => i.classList.remove('shake'), 400); return; }
         Object.assign(d, { name, emoji: m.querySelector('#de').value.trim() || '📚', color, mono: m.querySelector('#dm').checked });
+        if (canSpeak) { d.langFront = m.querySelector('#lf').value; d.langBack = m.querySelector('#lb').value; }
         if (isNew) db.decks.push(d);
         save(); closeModal(); go('deck', { deckId: d.id, focusAdd: isNew });
       };
@@ -416,7 +480,10 @@ function startSession(deckIds) {
     deckIds, from: view.name === 'setup' ? (view.back || { name: 'home' }) : view, step: 0,
     mode: db.settings.mode, dir: db.settings.dir,   // fixos durante toda a sessão
     right: 0, wrong: 0, combo: 0, best: 0,
+    voice: canSpeak && db.settings.voice === 'on',
     recent: [], retry: [],         // retry: cards errados que voltam alguns cards depois
+    missed: new Set(),             // errados nesta sessão
+    ahead: false,                  // true quando não há nada vencido e estamos adiantando revisões
     cur: null, state: 'ask', typed: '', last: null
   };
   nextCard();
@@ -424,7 +491,16 @@ function startSession(deckIds) {
 }
 function sessionCards() { return db.cards.filter(c => S.deckIds.includes(c.deckId)); }
 
-/* escolhe o próximo card: erros recentes voltam logo; os demais são sorteados com peso maior para quem você erra mais */
+/* escolhe o próximo card:
+   1) erros desta sessão voltam poucos cards depois;
+   2) depois, cards vencidos (revisão) e novos, com peso maior para os que você mais erra;
+   3) sem nada vencido, adianta as revisões mais próximas — a sessão nunca acaba. */
+function weighted(list, wf) {
+  const w = list.map(wf);
+  let r = Math.random() * w.reduce((a, b) => a + b, 0);
+  for (let i = 0; i < list.length; i++) { r -= w[i]; if (r <= 0) return list[i]; }
+  return list[list.length - 1];
+}
 function nextCard() {
   const pool = sessionCards();
   if (!pool.length) { S.cur = null; return; }
@@ -436,10 +512,16 @@ function nextCard() {
     const avoid = new Set(S.recent.slice(-Math.min(Math.floor(pool.length / 2), 5)));
     const cand = pool.filter(c => !avoid.has(c.id) && !S.retry.some(r => r.id === c.id));
     const list = cand.length ? cand : pool;
-    const w = list.map(c => 1 + c.mistake * 3 + (c.stats.right + c.stats.wrong === 0 ? 2 : 0) + (c.stats.right === 0 ? 1 : 0));
-    let r = Math.random() * w.reduce((a, b) => a + b, 0);
-    card = list[list.length - 1];
-    for (let i = 0; i < list.length; i++) { r -= w[i]; if (r <= 0) { card = list[i]; break; } }
+    const now = Date.now();
+    const due = list.filter(c => isDue(c, now));
+    if (due.length) {
+      S.ahead = false;
+      card = weighted(due, c => isNew(c) ? 1.5 : 3 + c.mistake * 3);
+    } else {
+      S.ahead = true;
+      const soon = [...list].sort((a, b) => a.due - b.due).slice(0, Math.max(3, Math.ceil(list.length / 4)));
+      card = pick(soon);
+    }
   }
   S.recent.push(card.id); if (S.recent.length > 20) S.recent.shift();
   const dir = S.dir === 'mix' ? (Math.random() < .5 ? 'front' : 'back') : S.dir;
@@ -449,6 +531,7 @@ function nextCard() {
 
 function endSession() {
   const s = S; S = null;
+  if (canSpeak) speechSynthesis.cancel();
   if (s.right + s.wrong) toast(`Sessão encerrada · ✓ ${s.right}  ✗ ${s.wrong}`);
   go(s.from.name, s.from);
 }
@@ -495,13 +578,18 @@ function renderStudy() {
           ${S.combo >= 3 ? `<span class="s-fire" title="Sequência">🔥 ${S.combo}</span>` : ''}
         </div>
       </div>
-      ${S.deckIds.length > 1 ? `<div class="from-deck">${esc(deck.emoji || '')} ${esc(deck.name || '')}</div>` : ''}
+      ${S.deckIds.length > 1 || S.ahead ? `<div class="study-sub">
+        ${S.deckIds.length > 1 ? `<span>${esc(deck.emoji || '')} ${esc(deck.name || '')}</span>` : ''}
+        ${S.ahead ? '<span class="ahead">✓ Tudo em dia · adiantando revisões</span>' : ''}
+      </div>` : ''}
       <div class="flash ${S.mode === 'flip' && S.state !== 'ask' ? 'flipped' : ''} ${S.mode === 'flip' ? 'tappable' : ''}" id="flash">
         <div class="flash-inner">
           <div class="face front">
+            ${S.voice ? '<button class="speak" data-speak="q" title="Ouvir" aria-label="Ouvir a pergunta">🔊</button>' : ''}
             <div class="content ${mono} ${isLong(ask) ? 'long' : ''}">${esc(ask)}</div>
             ${S.mode === 'flip' ? '<span class="hint-tap">toque para ver a resposta</span>' : ''}</div>
           <div class="face back">
+            ${S.voice && S.mode === 'flip' ? '<button class="speak" data-speak="a" title="Ouvir" aria-label="Ouvir a resposta">🔊</button>' : ''}
             <div class="content ${mono} ${isLong(ans) ? 'long' : ''}">${S.mode === 'flip' ? esc(ans) : ''}</div>
             ${S.mode === 'flip' ? '<span class="hint-tap">↺ toque para rever a pergunta</span>' : ''}</div>
         </div>
@@ -523,8 +611,23 @@ function renderStudy() {
     inp.oninput = () => { S.typed = inp.value; $('#verify').disabled = !inp.value.trim(); };
     inp.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (inp.value.trim()) verify(); } };
   }
+  app.querySelectorAll('[data-speak]').forEach(b => b.onclick = e => { e.stopPropagation(); sayCurrent(b.dataset.speak); });
   bindActs();
   bindSwipe();
+  // leitura automática: pergunta quando o card aparece, resposta quando é revelada
+  if (S.voice) {
+    if (S.state === 'ask' && S.spokenQ !== S.step) { S.spokenQ = S.step; sayCurrent('q'); }
+    else if (S.mode === 'type' && S.state !== 'ask' && S.spokenA !== S.step) { S.spokenA = S.step; sayCurrent('a'); }
+  }
+}
+/* fala a pergunta (q) ou a resposta (a) no idioma configurado na coleção */
+function sayCurrent(which) {
+  const card = curCard(); if (!card) return;
+  const deck = deckById(card.deckId) || {};
+  const [ask, ans] = qa(card, S.cur.dir);
+  const qLang = S.cur.dir === 'front' ? deck.langFront : deck.langBack;
+  const aLang = S.cur.dir === 'front' ? deck.langBack : deck.langFront;
+  which === 'q' ? speak(ask, qLang) : speak(ans, aLang);
 }
 function bindActs() { app.querySelectorAll('[data-act]').forEach(b => b.onclick = () => actions[b.dataset.act]()); }
 
@@ -544,6 +647,7 @@ function flip() {
   S.state = 'shown';
   $('#flash').classList.add('flipped');
   $('.footer-in').innerHTML = footerHtml(); bindActs();
+  if (S.voice) sayCurrent('a');
 }
 /* depois de ver a resposta, a carta pode ser virada de volta quantas vezes quiser */
 function turnCard() { if (S.state === 'shown') $('#flash').classList.toggle('flipped'); }
@@ -555,16 +659,21 @@ function verify() {
   if (r === 'wrong') $('#inp')?.classList.add('shake');
 }
 
-/* registra a resposta: erros voltam alguns cards depois e ganham peso nos sorteios */
+/* registra a resposta e agenda a próxima revisão do card */
 function grade(ok) {
   const card = curCard();
-  S.graded = { ok, prevMistake: card.mistake };
+  S.graded = { ok, prevMistake: card.mistake, prevBox: card.box, prevDue: card.due, wasMissed: S.missed.has(card.id) };
   if (ok) {
     card.stats.right++; card.mistake = Math.max(0, card.mistake - 1);
+    // errou nesta sessão? só volta para a caixa 1 (10 min); senão sobe uma caixa
+    card.box = S.missed.has(card.id) ? 1 : Math.min(card.box + 1, INTERVALS.length - 1);
+    card.due = Date.now() + INTERVALS[card.box];
     S.right++; S.combo++; S.best = Math.max(S.best, S.combo);
     S.state = 'right';
   } else {
     card.stats.wrong++; card.mistake = Math.min(card.mistake + 1, 3); card.lastWrong = Date.now();
+    card.box = 0; card.due = Date.now();
+    S.missed.add(card.id);
     S.wrong++; S.combo = 0;
     const n = sessionCards().length;
     S.retry = S.retry.filter(r => r.id !== card.id);
@@ -587,7 +696,8 @@ const actions = {
   wrong() { if (S.state !== 'shown') return; grade(false); advance('flash-bad'); },
   override() {
     const card = curCard(), g = S.graded;
-    card.stats.wrong--; card.mistake = g.prevMistake; S.wrong--;
+    card.stats.wrong--; card.mistake = g.prevMistake; card.box = g.prevBox; card.due = g.prevDue; S.wrong--;
+    if (!g.wasMissed) S.missed.delete(card.id);
     S.retry = S.retry.filter(r => r.id !== card.id);
     S.state = 'ask'; grade(true); renderStudy();
   }

@@ -159,7 +159,24 @@ h2{font-size:20px;font-weight:800;margin:28px 0 12px}
 .seg button{flex:1;border:0;background:var(--surface);padding:8px 6px;font-weight:800;font-size:13px;color:var(--muted)}
 .seg button + button{border-left:2px solid var(--border)}
 .seg button.on{background:color-mix(in srgb,var(--blue) 15%,var(--surface));color:var(--blue)}
-.from-deck{font-size:13px;font-weight:800;color:var(--muted);margin-bottom:8px}
+.study-sub{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:space-between;font-size:13px;font-weight:800;color:var(--muted);margin-bottom:8px}
+.study-sub .ahead{color:var(--green-d);background:var(--green-bg);padding:2px 10px;border-radius:99px;font-size:12px}
+:root[data-theme="dark"] .study-sub .ahead{color:var(--green)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .study-sub .ahead{color:var(--green)}}
+.speak{position:absolute;top:10px;right:10px;width:40px;height:40px;border-radius:12px;border:2px solid var(--border);background:var(--surface);font-size:18px;display:grid;place-items:center;z-index:2}
+.speak:hover{background:var(--surface-2)}
+
+/* resumo de revisão (tela de configuração) */
+.srs-row{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:14px 0 6px}
+.srs{border:2px solid var(--border);border-radius:14px;padding:10px;text-align:center;background:var(--surface)}
+.srs b{display:block;font-size:24px;font-weight:900;line-height:1.1}
+.srs small{color:var(--muted);font-weight:800;font-size:12px;text-transform:uppercase;letter-spacing:.04em}
+.s-due b{color:var(--orange)}
+.s-new b{color:var(--blue)}
+.s-later b{color:var(--green)}
+.srs-note{color:var(--muted);font-size:14px;font-weight:600;margin:0 0 4px}
+.card-row .when{display:block;font-size:11px;font-weight:800;color:var(--faint);margin-top:4px;text-transform:uppercase;letter-spacing:.04em;font-family:Nunito,system-ui,sans-serif}
+.lang-row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 
 .flash{perspective:1200px;margin-bottom:18px;transition:transform .2s}
 .flash.tappable{cursor:pointer}
